@@ -35,11 +35,12 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          # Huidige LTS; de Salesforce CLI ondersteunt geen oude Node-versies (bijv. 20).
-          node-version: "lts/*"
+          # Vaste LTS-versie; de Salesforce CLI crasht op Node 20.
+          node-version: "24"
 
       - name: Installeer Salesforce CLI en sfdx-git-delta
         run: |
+          echo "Node-versie: $(node --version)"
           npm install --global @salesforce/cli
           echo y | sf plugins install sfdx-git-delta
           sf --version
