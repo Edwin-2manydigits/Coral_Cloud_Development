@@ -202,6 +202,12 @@
                 <identifier>RecordType_cField</identifier>
             </fieldInstance>
         </itemInstances>
+        <itemInstances>
+            <fieldInstance>
+                <fieldItem>Record.Another_Test_Field__c</fieldItem>
+                <identifier>RecordAnother_Test_Field__cField</identifier>
+            </fieldInstance>
+        </itemInstances>
         <name>Facet-80f633a1-c7de-43a8-a0d1-c83b3fc22694</name>
         <type>Facet</type>
     </flexiPageRegions>
