@@ -1,0 +1,97 @@
+# Valideert elke pull request (bijv. vanuit Lifecycle Center) tegen de org
+# van de doel-stage, zonder iets te deployen ("check-only").
+# Fouten zoals ontbrekende velden, kapotte verwijzingen of falende Apex-tests
+# komen zo al in de PR naar boven in plaats van pas bij het promoten.
+#
+# Benodigd: per doel-branch een repository secret met de SFDX auth URL van de
+# org die bij die stage hoort. De naam is SFDX_AUTH_URL_<BRANCH>, bijvoorbeeld:
+#   main  -> SFDX_AUTH_URL_MAIN   (Production-stage)
+#   uat   -> SFDX_AUTH_URL_UAT    (als je later een UAT-stage toevoegt)
+# Ophalen: sf org display -o <alias> --verbose --json  (veld "sfdxAuthUrl")
+
+name: Validate PR against target org
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "force-app/**"
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (volledige historie voor delta)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installeer Salesforce CLI en sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo y | sf plugins install sfdx-git-delta
+          sf --version
+
+      - name: Login op doel-org
+        env:
+          SFDX_AUTH_URL: ${{ secrets[format('SFDX_AUTH_URL_{0}', github.base_ref)] }}
+        run: |
+          if [ -z "$SFDX_AUTH_URL" ]; then
+            echo "::error::Secret SFDX_AUTH_URL_${GITHUB_BASE_REF^^} ontbreekt. Voeg de auth URL van de org voor branch '${GITHUB_BASE_REF}' toe als repository secret."
+            exit 1
+          fi
+          echo "$SFDX_AUTH_URL" > ./authurl.txt
+          sf org login sfdx-url --sfdx-url-file ./authurl.txt --alias target
+          rm -f ./authurl.txt
+
+      - name: Bepaal gewijzigde metadata (delta t.o.v. doel-branch)
+        run: |
+          mkdir -p changed-sources
+          sf sgd source delta \
+            --from "origin/${GITHUB_BASE_REF}" \
+            --to HEAD \
+            --source-dir force-app \
+            --ignore-file .forceignore \
+            --output-dir changed-sources
+          echo "--- package.xml (toevoegingen/wijzigingen)"
+          cat changed-sources/package/package.xml
+          echo "--- destructiveChanges.xml (verwijderingen)"
+          cat changed-sources/destructiveChanges/destructiveChanges.xml
+
+      - name: Valideer deploy (dry-run) tegen doel-org
+        run: |
+          PKG=changed-sources/package/package.xml
+          DESTR=changed-sources/destructiveChanges/destructiveChanges.xml
+
+          if ! grep -q "<types>" "$PKG" && ! grep -q "<types>" "$DESTR"; then
+            echo "Geen deploybare metadata gewijzigd; niets te valideren."
+            exit 0
+          fi
+
+          # Apex in de wijziging? Dan lokale tests draaien (verplicht voor productie).
+          if grep -qE "<name>(ApexClass|ApexTrigger)</name>" "$PKG"; then
+            TESTLEVEL=RunLocalTests
+          else
+            TESTLEVEL=NoTestRun
+          fi
+          echo "Testniveau: $TESTLEVEL"
+
+          # --dry-run = alleen valideren, niets wordt opgeslagen in de org.
+          # (Werkt voor productie én sandboxes; 'deploy validate' is alleen voor productie.)
+          ARGS=(--dry-run --manifest "$PKG" --target-org target --test-level "$TESTLEVEL" --wait 60 --verbose)
+          if grep -q "<types>" "$DESTR"; then
+            ARGS+=(--post-destructive-changes "$DESTR")
+          fi
+
+          sf project deploy start "${ARGS[@]}"
