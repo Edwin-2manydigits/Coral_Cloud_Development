@@ -23,6 +23,10 @@
                 <behavior>Readonly</behavior>
                 <field>Rating__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Another_Test_Field__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>
